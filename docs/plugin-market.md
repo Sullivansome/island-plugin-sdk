@@ -50,9 +50,9 @@ When Island is closed, the CLI acquires the same runtime lock before using the m
 4. Apply that exact staged package after approval. Do not download again. Reviews expire after 15 minutes; at most eight are retained. Reject approval if the installed version changed since review.
 5. Stop the old process, replace under the package lock with existing staging/rollback protection, preserve user data, record consent, and restart only if enabled. A failed installation attempts to restart the old enabled package. Installation success and startup failure are reported separately; there is no automatic rollback on a later runtime crash.
 
-Local CLI paths are explicitly trusted local installs and still print a review. Remote installs require `--accept-permissions`. Market always shows a review before a download is installed. An update preserves enablement; a new installation offers Install & enable or Install disabled.
+Local CLI installs must be explicit (`--path`, or an argument containing a path separator or starting with `.`, `/` or `~`); a bare argument is always a catalog ID. Local and remote CLI installs both print the review and require `--accept-permissions`. Market always shows a review before a download is installed. An update preserves enablement; a new installation offers Install & enable or Install disabled.
 
-Removal defaults to retaining `data/` under `.state/<id>/data`; reinstall restores it. `--delete-data` removes retained data too. Removal does not erase bundled executables.
+Removal defaults to retaining `data/` in place under `<plugins>/<id>/data`; reinstall reuses it. `--delete-data` removes retained data too. Removal does not erase bundled executables.
 
 ## Catalog and publishing
 

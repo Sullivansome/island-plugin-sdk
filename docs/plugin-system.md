@@ -60,7 +60,7 @@ Non-goals (v1):
 |--------------|-----|------------|-------|
 | **Built-in** | First-party packages that dogfood the Plugin API | Linked into host or `plugins/builtin/` | Full |
 | **IPC host** | Community / partners (any language) | Separate process, authenticated loopback TCP | User-granted permissions |
-| **Wasm guest** | Untrusted / index defaults | `wasmtime` (or equiv.) in host | Capability imports only |
+| **Wasm guest** *(planned, not implemented)* | Untrusted / index defaults | `wasmtime` (or equiv.) in host | Capability imports only |
 
 **Rule:** every tier implements the **same logical Plugin API**. Built-ins dogfood the API. No “secret” path that only first-party UI can use—except OS privileges the sandbox cannot grant.
 
@@ -296,13 +296,13 @@ Full custom view is powerful; treat IPC plugins as **semi-trusted code**.
 
 | Control | Behavior |
 |---------|----------|
-| **Permissions** | Enforced in core; surface/frame APIs fail closed |
+| **Permissions** | Host operations are gated in core and fail closed. For native IPC plugins the host enforces only `present`, `present.sticky`, `surface.framebuffer` and `shell:open-url`; `net`, `net:<host>`, `fs:read`, `clipboard:read`, `media` and `surface.embed` are declarations shown at review, not enforced (see §Shared plugin management) |
 | **Process isolation** | IPC plugins are separate processes; crash ≠ host crash |
-| **Wasm** | No FS/net unless imported; fuel/time limits; max framebuffer size |
+| **Wasm** *(planned)* | No FS/net unless imported; fuel/time limits; max framebuffer size |
 | **Kill switch** | Host tray: Disable plugin / Uninstall |
 | **Provenance** | Index records `sha256`, source repo, signed release optional |
-| **Frame caps** | Max resolution, max FPS (e.g. 30), max shared-memory bytes |
-| **No ambient authority** | Plugin home directory only under `…/Island/plugins/<id>/data` |
+| **Frame caps** | Max 2048×1024 BGRA frames; at most 60 frames per second per plugin (excess frames are dropped) and 240 plugin messages per second (excess disconnects) |
+| **Plugin data** | The host passes `…/Island/plugins/<id>/data` as the plugin's data directory. This is a convention for native plugins, not a filesystem restriction |
 
 ### 6.1 Index trust (M1)
 
@@ -446,7 +446,7 @@ Rust workspace: `island-core` owns queue/expiry/expansion; `island-plugin-api` d
 crates/
   island-core/           # queue, permissions, registry, expand policy
   island-plugin-api/
-  island-plugin-host/    # IPC server, Wasm runtime, surface compositor hooks
+  island-plugin-host/    # IPC server, process lifecycle, surface compositor hooks (Wasm runtime: planned)
   island-plugin-sdk/
 apps/
   island-gpui/           # current binary
@@ -569,6 +569,39 @@ When implementing plugins:
 ## Shared plugin management
 
 Market and the CLI now share catalog resolution, verified review/apply, installed state and runtime reporting in `island-plugin-host`. The versioned management schema lives in `island-core::management`. See [plugin-market.md](plugin-market.md) for the implemented Discover/Installed flow, immediate CLI control, offline locking, data retention, catalog caching and release artifact pipeline. Native IPC grants remain host-operation capabilities, not an OS sandbox.
+
+### Permission consent
+
+Launch grants come from user consent, not from the manifest on disk:
+
+- **Stock packages** outside the user plugin directory (inside the signed app bundle, a portable bundle's `plugins/`, or the workspace under `ISLAND_DEV`) are trusted with their manifest grants.
+- **User-installed packages** (anything under the user plugin directory, whatever its folder name) start only when `.state/<id>/accepted.json` records every grant the manifest requests. Applying an install, update or permission review writes that receipt with the exact grant strings (`net:api.example.com` stays verbatim), the version, origin and digest. Effective grants are manifest ∩ receipt.
+- A user package with no receipt (for example one copied into the directory by hand) or requesting a grant it was not approved for does not start. The manager reports `RuntimeStatus::NeedsPermissionReview` and `InstalledPackage.permission_review` (`requested`, `accepted`, `added`, `accepted_version`). Re-consent uses the normal review flow: `Prepare { source: PackageSource::Installed { id } }`, then `Apply` (CLI: `island-cli plugin review <id> --accept-permissions`). A process already running under an earlier approval keeps its original grants until it stops.
+- Receipts written by earlier releases (the full install review) already contain `id`, `version` and `permissions` and are read unchanged. Packages installed before receipts existed show as needing review once; there is no automatic migration, because a missing receipt cannot be told apart from a drop-in package.
+- Removing a package deletes its receipt; a reinstall is reviewed again.
+
+The receipt lives in a user-writable directory. It stops drop-in packages and later manifest edits (a plugin's working directory is its own package) from silently gaining host capabilities. It is not a boundary against a native plugin that already runs code as the user. `island_core::management::HOST_ENFORCED_GRANTS` lists the grants the host actually enforces; UIs should present the others as declarations.
+
+Local installs need the same consent as catalog installs. The CLI treats `install <x>` as a catalog ID unless it is written as a path (`--path DIR`, a path separator, or a leading `.`, `/` or `~`).
+
+### Transport limits
+
+- Host → plugin messages never block the caller. Each session has a writer thread and a bounded queue (256 messages / 1 MiB). Expansion and resize state is latest-wins, and consecutive pointer moves merge. Queue overflow, any write error, or a single write blocked for 2 s evicts the session: no frame is written after a partial one.
+- Before authentication, a connection gets one overall 3 s handshake deadline (trickled bytes do not extend it) and may send one JSON frame of at most 4 KiB. At most 16 connections may be unauthenticated at once; a new connection displaces the oldest pending one, so a host-spawned plugin (which answers within one round trip) is not starved. Authenticated sessions (at most 64) never count against that limit.
+
+### Process ownership and environment
+
+On Unix each plugin leads its own process group. Stopping sends SIGTERM to the group, then SIGKILL after 500 ms, and reaps the plugin; when a plugin exits on its own, anything left in its group is killed. On Windows each plugin is assigned to a Job Object with `KILL_ON_JOB_CLOSE`, and stopping terminates the job; a process started in the instant before assignment can escape it.
+
+In the Linux AppImage (`ISLAND_APPIMAGE=1`), stock plugins from the bundle keep the bundled `LD_LIBRARY_PATH`. User-installed plugins and URL launchers (`xdg-open`) get `ISLAND_ORIGINAL_LD_LIBRARY_PATH` back, or no `LD_LIBRARY_PATH` when it was empty.
+
+### Packages, data and binaries
+
+- Plugin data has one home, `<plugins>/<id>/data`, for bundled and user packages alike. "Remove, keep data" removes everything else and leaves `data/` in place, and a reinstall reuses it. Earlier releases moved kept data to `.state/<id>/data`; that copy is moved back once if no newer data exists, and otherwise left untouched.
+- Remote archives are verified by SHA-256. Every decompressed byte (tar headers and GNU long-name/PAX records included) counts toward a 144 MiB stream limit, with 128 MiB of file content, 4096 entries and 64 KiB per extension record. Links, devices, absolute paths and traversal are rejected. PAX global headers (as written by `git archive`) are skipped.
+- Release packaging (`island-cli plugin pack`) reads the target OS/arch from the executable's ELF, Mach-O or PE header (`--os`/`--arch` override it and must agree with it). It writes `plugin-index-<id>-<os>-<arch>.json`, so fragments from several platforms do not collide.
+- Package binaries resolve from the package itself. A Cargo `target/` directory is used only for workspace packages inside the repository whose build is running (debug builds, or any build under `ISLAND_DEV`), never for installed packages and never from an unrelated parent directory.
+- Catalog signing is not implemented: index trust rests on TLS, curated review and per-artifact SHA-256.
 
 ### Compact activities and attention peeks
 

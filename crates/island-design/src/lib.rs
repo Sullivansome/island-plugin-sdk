@@ -11,10 +11,75 @@ pub const EXPAND_MS: u64 = 420;
 pub const PEEK_MS: u64 = 4_000;
 pub const ACTIVITY_EAR: f32 = 38.0;
 pub const PILL_BG: u32 = 0x0a0a0a;
+/// Attached (notch) shell: pure black so it merges with the camera housing.
+pub const PILL_ATTACHED_BG: u32 = 0x000000;
+/// `pill.border`: hairline around the detached pill, as `0xRRGGBBAA` (white @ 8%).
+pub const PILL_BORDER: u32 = 0xffffff14;
+pub const PILL_BORDER_WIDTH: f32 = 1.0;
 pub const TEXT_PRIMARY: u32 = 0xf5f5f7;
 pub const TEXT_SECONDARY: u32 = 0x98989e;
 /// Logical points per discrete mouse-wheel step across native shells.
 pub const SCROLL_LINE_HEIGHT: f32 = 16.0;
+/// Pointer dwell inside the painted outline before hover opens the island.
+pub const HOVER_DWELL_MS: u64 = 350;
+
+/// A drop shadow in logical points; `rgba` is `0xRRGGBBAA`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow {
+    pub rgba: u32,
+    pub blur: f32,
+    pub spread: f32,
+    pub offset_x: f32,
+    pub offset_y: f32,
+}
+
+/// `shadow.glow`: soft violet aura under the detached pill.
+pub const SHADOW_GLOW: Shadow = Shadow {
+    rgba: 0x764dcb29,
+    blur: 16.0,
+    spread: 0.0,
+    offset_x: 0.0,
+    offset_y: 4.0,
+};
+/// `shadow.depth`: tight dark shadow that lifts the pill off the desktop.
+pub const SHADOW_DEPTH: Shadow = Shadow {
+    rgba: 0x00000073,
+    blur: 10.0,
+    spread: 0.0,
+    offset_x: 0.0,
+    offset_y: 5.0,
+};
+
+/// Split `0xRRGGBBAA` into normalized `(r, g, b, a)` for toolkits that take floats.
+pub fn rgba_components(rgba: u32) -> (f32, f32, f32, f32) {
+    let c = |shift: u32| ((rgba >> shift) & 0xff) as f32 / 255.0;
+    (c(24), c(16), c(8), c(0))
+}
+
+/// Notch measurement bounds (logical points) shared by every native bridge.
+pub mod notch {
+    /// Largest top safe-area inset trusted as a camera housing.
+    pub const SAFE_TOP_MAX: f32 = 48.0;
+    /// Collapsed attached height is the safe-area inset clamped to this range.
+    pub const HEIGHT_MIN: f32 = 28.0;
+    pub const HEIGHT_MAX: f32 = 44.0;
+}
+
+/// Collapsed-strip glyph layout (`CollapsedGlyphs`).
+pub mod collapsed {
+    /// Attached (notch) ears: one square glyph slot centred in each `ACTIVITY_EAR`.
+    pub const EAR_GLYPH: f32 = 24.0;
+    pub const EAR_GLYPH_TOP: f32 = 7.0;
+    /// Detached pill: icon + label row starting at `CONTENT_INSET`.
+    pub const ICON: f32 = 22.0;
+    pub const ROW_TOP: f32 = 6.0;
+    pub const GAP: f32 = 6.0;
+    /// Ear glyph/badge point size (`label.sm`).
+    pub const EAR_LABEL_SIZE: f32 = 12.0;
+    /// Detached row label point size, vertically centred on the icon row.
+    pub const ROW_LABEL_SIZE: f32 = 16.0;
+}
+const _: () = assert!(collapsed::EAR_GLYPH <= ACTIVITY_EAR);
 
 /// Agent Pulse surface, shared by every shell through the plugin framebuffer.
 pub mod agent_pulse {
@@ -117,6 +182,14 @@ mod tests {
             assert!(!contains(&p, -1.0, 40.0));
             assert!(!contains(&p, f32::NAN, 40.0));
         }
+    }
+
+    #[test]
+    fn rgba_tokens_split_into_normalized_channels() {
+        assert_eq!(rgba_components(0xff000080).0, 1.0);
+        let (r, g, b, a) = rgba_components(PILL_BORDER);
+        assert_eq!((r, g, b), (1.0, 1.0, 1.0));
+        assert!((a - 0.08).abs() < 0.002);
     }
 }
 

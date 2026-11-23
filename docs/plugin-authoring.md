@@ -28,7 +28,7 @@ client.set_collapsed_meta(Some("★".into()), Some("go".into()), None)?;
 
 ```bash
 cargo build -p your-plugin
-island-cli plugin install ./path/to/package
+island-cli plugin install --accept-permissions ./path/to/package
 # use Market or the CLI; a running host is updated immediately
 ```
 
@@ -61,7 +61,8 @@ grant = ["present", "surface.framebuffer"]
 
 ```bash
 island-cli plugin list
-island-cli plugin install ./plugins/spotify
+island-cli plugin install --accept-permissions ./plugins/spotify
+island-cli plugin review com.sullivansome.spotify   # re-consent after a manifest requests new grants
 island-cli plugin search spotify
 island-cli plugin info com.sullivansome.spotify
 island-cli plugin disable com.sullivansome.spotify
@@ -73,7 +74,7 @@ island-cli plugin remove com.sullivansome.spotify
 
 Plugin IDs must be dotted ASCII identifiers (letters, digits, `_`, `-`), with no empty segments or reserved `builtin.` prefix. Entry paths must be relative to the package, without parent traversal. Local installation rejects symlinks, stages replacement before swapping it in, and preserves existing `data/`. Enablement lives under the user plugin directory in `.state/<id>/enabled.json`, including for bundled plugins. Legacy `.disabled` markers migrate without changing the bundle. A process-lifetime package lock serializes launch, replacement, and removal. The shared manager stops/restarts a running package during an approved upgrade; CLI enable/disable takes effect immediately while the host runs.
 
-`ISLAND_PLUGINS_DIR` and `ISLAND_RUNTIME_DIR` override package and runtime directories for isolated development/tests. Local directories are trusted local install paths. Production indexes cannot install `file:` entries. Remote IPC packages must match this OS/architecture, contain exactly one manifest/package, match registry identity/version, and pass SHA-256 verification. Tar extraction rejects links, special files and traversal and enforces size/count limits. The CLI prints requested capabilities and requires `--accept-permissions` before installation. Remote indexes cannot reference local `file:` packages. Wasm execution remains a separate planned feature.
+`ISLAND_PLUGINS_DIR` and `ISLAND_RUNTIME_DIR` override package and runtime directories for isolated development/tests. Local installs require `--accept-permissions` like remote ones; user-installed packages only start when their consent receipt covers every requested grant. Production indexes cannot install `file:` entries. Remote IPC packages must match this OS/architecture, contain exactly one manifest/package, match registry identity/version, and pass SHA-256 verification. Tar extraction rejects links, special files and traversal and enforces size/count limits. The CLI prints requested capabilities and requires `--accept-permissions` before any installation. Remote indexes cannot reference local `file:` packages. Wasm execution remains a separate planned feature.
 
 ```bash
 island-cli plugin install com.example.plugin --from-index --accept-permissions
